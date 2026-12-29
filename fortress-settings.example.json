@@ -1,6 +1,5 @@
 {
   "vault": "C:/Users/you/Documents/My vault",
-  "guard": "C:/Users/you/.claude/hooks/guard.js",
   "rule": "C:/Users/you/.claude/CLAUDE.md",
   "copy": "C:/Users/you/Desktop/Vault copy",
   "privateRepos": ["you/my-vault"]

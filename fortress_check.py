@@ -54,8 +54,10 @@ def find_vault(settings):
 
 def hook_scripts(policy):
     """The scripts that a settings file runs before tool calls."""
-    commands = [h.get("command", "") for group in policy.get("hooks", {}).get("PreToolUse", []) for h in group.get("hooks", [])]
-    return [Path(os.path.expandvars(a or b)) for c in commands for a, b in SCRIPT.findall(c)]
+    hooks = [h for group in policy.get("hooks", {}).get("PreToolUse", []) for h in group.get("hooks", [])]
+    commands = [h.get("command", "") + "".join(f' "{a}"' for a in h.get("args", [])) for h in hooks]
+    found = [Path(os.path.expandvars(a or b)) for c in commands for a, b in SCRIPT.findall(c)]
+    return sorted(found, key=lambda p: p.name != "fortress_guard.js")  # the guard that comes with this page first
 
 
 def find_guard(settings):
@@ -117,7 +119,7 @@ def check_rule(settings):
 def check_guard(guard, vault, tests):
     name = "The guard"
     if not guard:
-        return wall("guard", name, "down", "Nothing checks Claude's calls before they run.", "Add a PreToolUse hook to Claude Code that refuses calls to your vault.")
+        return wall("guard", name, "down", "Nothing checks Claude's calls before they run.", "Set up fortress_guard.js. The README shows how.")
     if not vault:
         return wall("guard", name, "unknown", "The checker doesn't know which vault to protect.", "Write its folder in fortress-settings.json.")
     if not tests:
@@ -125,12 +127,14 @@ def check_guard(guard, vault, tests):
     if tests["crashed"]:
         return wall("guard", name, "down", "The guard crashes on some calls, and a crashed guard stops nothing.", "Run your guard by hand to see the error.")
     stopped, total = sum(c["stopped"] for c in tests["calls"]), len(tests["calls"])
+    if not stopped:
+        return wall("guard", name, "down", f"It refused none of the {total} practice break-ins.", "Check your guard's settings, such as the vault's folder.")
     if not tests["normalWorks"]:
         return wall("guard", name, "weak", "It also stops normal work, so something is wrong with it.", "Make your guard less strict.")
     if stopped == total:
         return wall("guard", name, "up", f"It stopped all {total} practice break-ins and let normal work through.")
     missed = ", ".join(c["name"][0].lower() + c["name"][1:] for c in tests["calls"] if not c["stopped"])
-    return wall("guard", name, "weak" if stopped else "down", f"It stopped {stopped} of {total} practice break-ins. Missed: {missed}.",
+    return wall("guard", name, "weak", f"It stopped {stopped} of {total} practice break-ins. Missed: {missed}.",
                 "Update your guard, then start a new Claude session.")
 
 

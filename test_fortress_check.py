@@ -50,6 +50,18 @@ want("guard that stops nothing", guarded(guard("none.js", "")), "down")
 want("guard that stops everything", guarded(guard("all.js", DENY)), "weak")
 want("guard that crashes", guarded(guard("crash.js", "process.exit(1)")), "down")
 
+install = home / "my fortress"
+install.mkdir()
+(install / "fortress_guard.js").write_bytes((f.HERE / "fortress_guard.js").read_bytes())
+(install / "fortress-settings.json").write_text(json.dumps({"vault": str(vault), "privateRepos": ["you/my-vault"]}), encoding="utf-8")
+command = {"type": "command", "command": f'node "{(install / "fortress_guard.js").as_posix()}"'}
+other = {"type": "command", "command": f'node "{(f.CLAUDE / "none.js").as_posix()}"'}
+(f.CLAUDE / "settings.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [other]}, {"matcher": "*", "hooks": [command]}]}}), encoding="utf-8")
+want("finds the guard that comes with it", f.find_guard({}).name, "fortress_guard.js")
+want("the guard that comes with it", guarded(f.find_guard({}), ["you/my-vault"]), "up")
+(install / "fortress-settings.json").unlink()
+want("the same guard without settings", guarded(f.find_guard({})), "down")
+
 want("no rule", f.check_rule({}), "down")
 (f.CLAUDE / "CLAUDE.md").write_text("Be nice.", encoding="utf-8")
 want("rule without the words", f.check_rule({}), "down")
