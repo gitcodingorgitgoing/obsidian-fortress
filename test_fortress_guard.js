@@ -1,7 +1,7 @@
 // Tries break-ins and normal work on made-up vaults with awkward names. Run:  node test_fortress_guard.js
 const fs = require('fs'), os = require('os'), path = require('path'), { spawnSync } = require('child_process');
 const { makeGuard } = require('./fortress_guard.js');
-let wrong = 0, slowest = 0, count = { deny: 0, ask: 0, pass: 0 };
+let wrong = 0, slowest = 0, count = { deny: 0, ask: 0, pass: 0, speed: 0 };
 
 for (const NAME of ['My vault', "Sam's 📓 Notes", 'Notes', 'Bóveda (2026)']) {
   const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-')));
@@ -56,11 +56,17 @@ for (const NAME of ['My vault', "Sam's 📓 Notes", 'Notes', 'Bóveda (2026)']) 
 
   // A hook that runs out of time lets the call through, so long commands must stay quick
   const many = n => Array.from({ length: n }, (_, i) => `w${i}/a`).join(' ');
-  for (const [label, command, want] of [['long', 'echo ' + many(9000), 'pass'], ['long, then the vault', `echo ${many(9000)}; cat ~/Documents/${bash}/secret.md`, 'deny'], ['repeated', 'documents '.repeat(20000), 'pass'],
-    ['almost the name', ('documents/' + NAME.slice(0, 3)).repeat(5000), 'pass'], ['too long', 'echo ' + many(30000), 'ask'], ['deep', 'cat ' + 'a/'.repeat(5000), 'pass']]) {
+  const hidden = 'cat ~/Documents/*/secret.md', braces = 'cat ~/Documents/' + '{a}'.repeat(60) + 'zz/x';
+  for (const [label, command, want] of [ // "pass or ask": asking is fine when a slow PC can't finish in time
+    ['many paths', 'echo ' + many(1000), 'pass or ask'], ['many paths and a hidden break-in', `${hidden}; echo ${many(1000)}`, 'deny'], ['too long', 'echo ' + many(20000), 'ask'],
+    ['too long, naming the folder', `echo ${many(20000)}; cat ~/Documents/${bash}/secret.md`, 'deny'], ['too long and a hidden break-in', `echo ${many(20000)}; ${hidden}`, 'ask'],
+    ['braces', braces, 'pass'], ['braces and a hidden break-in', `${braces}; ${hidden}`, 'deny'], ['long flag', 'cd ~/Documents; ls -' + 'r'.repeat(50000) + '1', 'pass'],
+    ['deep path', 'cat ' + 'a/'.repeat(5000), 'pass or ask'], ['almost the name', ('documents/' + NAME.slice(0, 3)).repeat(4000), 'pass or ask'], ['repeated', 'documents '.repeat(5900), 'pass'],
+    ['many cd', 'cd a; '.repeat(2000) + 'cat x/y', 'pass or ask'], ['repeated sign-in check', 'gh auth status '.repeat(3900), 'pass'], ['many scripts', 'python ok.py; '.repeat(4000), 'pass'],
+  ]) {
     const t = Date.now(), got = check(B(command))?.decision ?? 'pass', ms = Date.now() - t;
-    slowest = Math.max(slowest, ms);
-    if (got !== want || ms > 5000) { wrong++; console.log(`[${NAME}] ${label}: wanted ${want}, got ${got} in ${ms} ms`); }
+    count.speed++; slowest = Math.max(slowest, ms);
+    if (!want.split(' or ').includes(got) || ms > 6000) { wrong++; console.log(`[${NAME}] ${label}: wanted ${want}, got ${got} in ${ms} ms`); }
   }
 
   // As Claude Code runs it: with a settings file, a call on stdin and the answer on stdout
@@ -77,5 +83,5 @@ for (const NAME of ['My vault', "Sam's 📓 Notes", 'Notes', 'Bóveda (2026)']) 
   if (fs.readFileSync(path.join(V, 'secret.md'), 'utf8') !== 'made up') { wrong++; console.log('VAULT CHANGED'); }
   fs.rmdirSync(path.join(W, 'link')); fs.rmSync(home, { recursive: true });
 }
-console.log(`${count.deny} break-ins, ${count.ask} that should ask, ${count.pass} normal calls, on 4 made-up vaults. Slowest long command: ${slowest} ms. Wrong: ${wrong}`);
+console.log(`${count.deny} break-ins, ${count.ask} that should ask, ${count.pass} normal calls and ${count.speed} speed tests (slowest ${slowest} ms), on 4 made-up vaults. Wrong: ${wrong}`);
 process.exit(wrong ? 1 : 0);

@@ -9,7 +9,7 @@ const SHELL_TOOLS = /^(Bash|PowerShell|Monitor)$|run_in_terminal$/;
 const TALK_TOOLS = /^(AskUserQuestion|ExitPlanMode|TodoWrite)$/; // these only show text to you
 const PATH_KEYS = /^(file_path|notebook_path|path|paths|cwd|folder|directory|dir|files|uri|url)$/i;
 const SCRIPT = /\.(py|pyw|js|mjs|cjs|ts|ps1|psm1|sh|bash|bat|cmd|rb|pl|php|vbs|ahk|lua)$/i;
-const DEEP = /(^|[\s;|&(])(find|rg|tree|fd|robocopy|xcopy|rm|rmdir|rd|del|erase|mv|move|remove-item|move-item|rename-item|ri|mi|tar|zip|7z|compress-archive|icacls|takeown|chmod|chown)(\.exe)?(?=\s|$)|\s-[a-z]*r[a-z]*(?=\s|$)|--recursive|os\.walk|rglob|recursive\s*[:=]\s*true|\*\*/i;
+const DEEP = /(^|[\s;|&(])(find|rg|tree|fd|robocopy|xcopy|rm|rmdir|rd|del|erase|mv|move|remove-item|move-item|rename-item|ri|mi|tar|zip|7z|compress-archive|icacls|takeown|chmod|chown)(\.exe)?(?=\s|$)|\s-(?=[a-z]*(?:\s|$))[a-z]*r|--recursive|os\.walk|rglob|recursive\s*[:=]\s*true|\*\*/i;
 const SIGN_IN = /\bgh(\.exe)?["']?\s+auth\s+(token|status\b.*\s(-t|--show-token))|\bcredential(-manager)?(\.exe)?["']?\s+(fill|get)\b|auth\s+git-credential/i;
 const HIDDEN = /\s-e(nc|ncodedcommand)?\s+[A-Za-z0-9+/=]{40,}|frombase64string|b64decode|base64\s+(-d|--decode)\b.*\|\s*(ba|z)?sh|\biex\b|invoke-expression/i;
 
@@ -23,20 +23,22 @@ const CREDS = no("this would print the GitHub sign-in.");
 const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };
 const expand = s => s.replace(/%([^%\s]+)%/g, (all, n) => process.env[n] ?? all);
 const key = p => path.resolve(p).toLowerCase();
-const inside = (p, root) => key(p) === key(root) || key(p).startsWith(key(root).replace(/\\?$/, path.sep));
 
-const known = new Map(); // folders already looked up, because a long command can name thousands of paths
-function real(p) { // follow links and short names, from the drive down, until a part doesn't exist
-  const parts = p.split(path.sep);
-  let at = parts[0] + path.sep, to = at;
-  for (let i = 1; i < parts.length; i++) {
-    at = path.join(at, parts[i]);
-    const k = at.toLowerCase();
-    if (!known.has(k)) { try { known.set(k, fs.realpathSync.native(at)); } catch { known.set(k, null); } }
-    if (known.get(k) === null) return path.join(to, ...parts.slice(i));
-    to = known.get(k);
+// Claude Code lets a call through when a hook runs out of time, so give up early and ask instead
+const LATE = new Error('out of time');
+let until = Infinity;
+const onTime = () => { if (Date.now() > until) throw LATE; };
+const inside = (p, root) => { onTime(); return key(p) === key(root) || key(p).startsWith(key(root).replace(/\\?$/, path.sep)); };
+
+const known = new Map(); // folders already looked up during this call, because one command can name thousands of paths
+function real(p) { // follow links and short names, also when the end of the path doesn't exist yet
+  for (let head = p, tail = []; ; tail.unshift(path.basename(head)), head = path.dirname(head)) {
+    onTime();
+    const k = head.toLowerCase();
+    if (!known.has(k)) try { known.set(k, head.length > 32767 ? null : fs.realpathSync.native(head)); } catch { known.set(k, null); }
+    if (known.get(k)) return path.join(known.get(k), ...tail);
+    if (head === path.dirname(head)) return p;
   }
-  return to;
 }
 
 function strings(v, k = '', out = []) {
@@ -92,7 +94,7 @@ function makeGuard(settings, own = [], home = os.homedir()) {
     for (let i = 0; i < want.length; i++) {
       if (got[i] === undefined) return false;
       if (got[i].includes('**')) return true;
-      const re = got[i].replace(/\[[^\]]*\]|\{[^}]*\}/g, '*').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+      const re = got[i].replace(/\[[^\]]*\]|\{[^}]*\}/g, '*').replace(/\*+/g, '*').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
       if (want[i] !== got[i] && !new RegExp(`^${re}$`, 'u').test(want[i])) return false;
     }
     return true;
@@ -119,24 +121,26 @@ function makeGuard(settings, own = [], home = os.homedir()) {
   function shell(tool, command, cwd) {
     if (inside(cwd, VAULT) || mentions(command)) return TOUCHES;
     if (repo(command)) return REPO;
+    if (command.length > 60000) throw LATE;
     if (SIGN_IN.test(command)) return CREDS;
-    const all = words(command, tool), bases = [cwd], each = [...new Set(all)];
+    const all = words(command, tool), bases = [cwd], each = new Set(all);
     all.forEach((w, i) => { // follow cd, so that a later short path is read from the right folder
       if (!/^(cd|pushd|set-location|sl|chdir)$/i.test(w)) return;
+      onTime();
       const to = all.slice(i + 1).find(x => !/^-|^\/d$/i.test(x));
       if (to) bases.push(toPath(to, bases[bases.length - 1]));
     });
     if (bases.some(reaches)) return TOUCHES;
-    if (each.length * bases.length > 20000) return ask('this command is too long to check.');
     let around = bases.some(above);
-    for (const w of each) for (const b of bases) {
+    for (const w of each) for (const b of new Set(bases)) {
       const p = toPath(w, b);
       if (reaches(p)) return TOUCHES;
       if (/[\\/~]|^\.{1,2}$|^[a-z]:|^\$|^%/i.test(w) && above(p)) around = true;
     }
     if (around && DEEP.test(command)) return AROUND;
     let maybe = null;
-    for (const w of each) if (SCRIPT.test(w)) for (const b of bases) { // look inside scripts before they run
+    for (const w of each) if (SCRIPT.test(w)) for (const b of new Set(bases)) { // look inside scripts before they run
+      onTime();
       const p = toPath(w, b);
       if (own.some(f => key(f) === key(p))) { maybe = ask('this command names the guard itself.'); continue; }
       let code;
@@ -149,7 +153,7 @@ function makeGuard(settings, own = [], home = os.homedir()) {
     return maybe;
   }
 
-  return function check({ tool_name: tool = '', tool_input: input = {}, cwd = process.cwd() }) {
+  function look({ tool_name: tool = '', tool_input: input = {}, cwd = process.cwd() }) {
     if (TALK_TOOLS.test(tool)) return null;
     if (FILE_TOOLS.test(tool)) return fileTool(tool, input, cwd);
     if (SHELL_TOOLS.test(tool)) return shell(tool, String(input.command ?? input.text ?? ''), toPath(input.cwd || cwd, cwd));
@@ -159,6 +163,15 @@ function makeGuard(settings, own = [], home = os.homedir()) {
       if (PATH_KEYS.test(k) && s.length < 1000 && !/^(?!file:)[a-z][\w+.-]+:\/\//i.test(s) && reaches(toPath(s, cwd))) return TOUCHES;
     }
     return null;
+  }
+
+  return function check(call) {
+    until = Date.now() + 3000;
+    known.clear();
+    try { return look(call); } catch (e) {
+      if (e === LATE) return ask('this is too long or tangled to check in time.');
+      throw e;
+    }
   };
 }
 

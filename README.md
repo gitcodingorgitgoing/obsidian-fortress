@@ -90,7 +90,7 @@ If the file already has settings, keep them, and add these parts to the `permiss
 | It refuses | It asks you first | It lets through |
 | --- | --- | --- |
 | Opening, changing, searching or deleting anything in your vault | Changing Claude Code's settings | Everything else, including notes in other folders |
-| Searching or deleting a folder around it, such as all of `Documents` | Hidden or encoded commands | |
+| Searching or deleting a folder around it, such as all of `Documents` | Commands that are hidden, encoded, or too long to check in time | |
 | Running a script that names your vault | Writing a script that names your vault | |
 | Printing your GitHub sign-in, and reaching for repos in `privateRepos` | Everything, if its own settings are missing or broken | |
 
