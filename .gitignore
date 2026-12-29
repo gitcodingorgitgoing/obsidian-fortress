@@ -1,0 +1,6 @@
+# Made by the checker, about your own PC
+fortress-data*.js
+fortress-report.json
+fortress-settings.json
+*.lnk
+__pycache__/
